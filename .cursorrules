@@ -1,0 +1,25 @@
+# Cursor Rules for automateUploads
+
+## Project Context
+
+I need a project where I can run a script with playwright in an already opened browser, where I can have a URL already logged in and execute scripts there
+
+## Available Specialized Agents
+
+- 🐙 GitHub Setup Agent: Sets up GitHub repository, .gitignore, and initial commit structure
+- ⚙️ Backend Engineer Agent: Specializes in backend architecture, APIs, databases, and server setup
+- 🎨 Frontend Engineer Agent: Specializes in modern frontend frameworks, UI/UX, and responsive design
+- 🚀 Full-Stack Engineer Agent: Handles both frontend and backend with full integration
+- 📚 Documentation Agent: Creates comprehensive documentation, API docs, and guides
+
+When working on tasks related to these domains, reference the agent files in `.cursor/agents/` for detailed instructions.
+
+
+## General Guidelines
+
+- Write clean, maintainable, and well-documented code
+- Follow best practices for the chosen tech stack
+- Ensure code is production-ready
+- Add appropriate error handling and validation
+- Include tests where applicable
+- Keep the codebase organized and modular
