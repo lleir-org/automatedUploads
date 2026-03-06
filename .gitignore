@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Environment
+.env
+client_secret.json
+.env.local
+.env.*.local
+
+# Logs and debug
+*.log
+npm-debug.log*
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Playwright
+test-results/
+playwright-report/
+playwright/.cache/
+blob-report/
+
+# Build / output
+dist/
+build/
+out/
+
+# Optional
+*.tgz
+
+# Clip folder (local videos, captions, subtitles — not versioned)
+clip_folder/

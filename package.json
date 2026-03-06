@@ -1,0 +1,37 @@
+{
+  "name": "automate-uploads",
+  "version": "1.0.0",
+  "description": "Run Playwright scripts in an already-opened browser (e.g. already logged in)",
+  "type": "module",
+  "main": "src/run.js",
+  "scripts": {
+    "run": "node src/run.js",
+    "connect": "node src/connect.js",
+    "example": "node src/run.js scripts/example.js",
+    "chrome": "bash scripts/start-chrome.sh",
+    "youtube-shorts": "node src/run.js scripts/youtube-shorts.js",
+    "tiktok": "node src/run.js scripts/tiktok.js",
+    "instagram": "node src/run.js scripts/instagram.js",
+    "instagram-api": "node scripts/instagram-api-upload.js",
+    "cron-test": "node scripts/cron-test.js",
+    "cron-next-tiktok": "node scripts/run-next-tiktok.js",
+    "youtube-api": "node scripts/youtube-api-upload.js",
+    "youtube-auth": "node scripts/youtube-auth.js"
+  },
+  "keywords": [
+    "playwright",
+    "automation",
+    "cdp",
+    "browser"
+  ],
+  "author": "",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "googleapis": "^171.4.0",
+    "playwright": "^1.49.0"
+  }
+}
