@@ -10,55 +10,15 @@
  */
 
 import 'dotenv/config';
-import { readdirSync, readFileSync, existsSync, statSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { readFileSync, statSync } from 'fs';
+import { findNextClip, deleteClipAndCleanup } from '../src/processed-folder.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CLIP_FOLDER = join(__dirname, '..', 'clip_folder');
+const account = process.argv.includes('--account')
+  ? process.argv[process.argv.indexOf('--account') + 1]
+  : 'aqualityguy';
 
-const VIDEO_EXT = ['.mp4', '.mov', '.webm', '.avi', '.mkv'];
 const GRAPH_API_VERSION = 'v21.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
-
-function loadVideoListFromClipFolder() {
-  if (!existsSync(CLIP_FOLDER)) {
-    return [];
-  }
-  const files = readdirSync(CLIP_FOLDER);
-  const clips = files
-    .filter((f) => VIDEO_EXT.some((ext) => f.toLowerCase().endsWith(ext)) && f.toLowerCase().startsWith('clip'))
-    .map((filename) => {
-      const match = filename.match(/^clip(\d+)/i);
-      if (!match) return null;
-      const number = parseInt(match[1], 10);
-      return { filename, number };
-    })
-    .filter((item) => item !== null)
-    .sort((a, b) => a.number - b.number);
-
-  if (clips.length === 0) return [];
-
-  const lowestNumber = clips[0].number;
-  const processedClips = clips.filter((item) => item.number >= lowestNumber);
-
-  return processedClips.map((item) => {
-    const filename = item.filename;
-    const base = filename.replace(/\.[^.]+$/, '');
-    const captionPath = join(CLIP_FOLDER, `${base}_caption`);
-    const captionPathTxt = join(CLIP_FOLDER, `${base}_caption.txt`);
-    let description = '';
-    if (existsSync(captionPathTxt)) {
-      description = readFileSync(captionPathTxt, 'utf-8').trim();
-    } else if (existsSync(captionPath)) {
-      description = readFileSync(captionPath, 'utf-8').trim();
-    }
-    return {
-      path: join(CLIP_FOLDER, filename),
-      description,
-    };
-  });
-}
 
 /**
  * Resolve Instagram Business Account ID from token.
@@ -183,48 +143,57 @@ async function publishContainer(igUserId, containerId, accessToken) {
   return data;
 }
 
-async function main() {
-  const accessToken = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
-  let igUserId = process.env.INSTAGRAM_IG_USER_ID?.trim();
+/**
+ * Upload a Reel to Instagram. Used by orchestrators and standalone main().
+ * @param {{ clipPath: string, caption: string, folderPath?: string, account?: string }} clip
+ */
+export async function uploadInstagramReel({ clipPath, caption, folderPath, clipBase, account }) {
+  const accountKey = account?.toUpperCase();
+  const accessToken = (
+    (accountKey && process.env[`INSTAGRAM_ACCESS_TOKEN_${accountKey}`]) ??
+    process.env.INSTAGRAM_ACCESS_TOKEN_LONG ??
+    process.env.INSTAGRAM_ACCESS_TOKEN
+  )?.trim();
+  if (!accessToken) throw new Error(`Missing INSTAGRAM_ACCESS_TOKEN_${accountKey ?? 'LONG'} in .env`);
 
-  if (!accessToken) {
-    console.error('Missing INSTAGRAM_ACCESS_TOKEN. Add it to .env (see .env.example).');
-    process.exit(1);
-  }
-
-  const allClips = loadVideoListFromClipFolder();
-  if (allClips.length === 0) {
-    console.error('No clips found in clip_folder (clip*.mp4 etc. with optional clip*_caption.txt).');
-    process.exit(1);
-  }
-
-  // Upload only the first clip by enumeration (same idea as cron/next for TikTok).
-  const videoList = allClips.slice(0, 1);
-
+  let igUserId = (
+    (accountKey && process.env[`INSTAGRAM_IG_USER_ID_${accountKey}`]) ??
+    process.env.INSTAGRAM_IG_USER_ID
+  )?.trim();
   if (!igUserId) {
-    console.log('Resolving Instagram Business Account ID from token...');
+    console.log('[IG] Resolving Instagram Business Account ID...');
     igUserId = await getInstagramUserId(accessToken);
-    console.log('IG User ID:', igUserId);
+    console.log('[IG] IG User ID:', igUserId);
   }
 
-  console.log(`Uploading 1 Reel to Instagram (first clip by number)...`);
-
-  for (let i = 0; i < videoList.length; i++) {
-    const video = videoList[i];
-    const caption = (video.description || '').slice(0, 2200);
-    console.log(`Clip: ${video.path}`);
-
-    const { id: containerId, uri } = await createReelsContainer(igUserId, caption, accessToken);
-    await uploadVideoToRupload(uri, video.path, accessToken);
-    await waitForContainerReady(containerId, accessToken);
-    await publishContainer(igUserId, containerId, accessToken);
-    console.log(`  Published.`);
+  const trimmedCaption = (caption || '').slice(0, 2200);
+  console.log(`[IG] Uploading: ${clipPath}`);
+  const { id: containerId, uri } = await createReelsContainer(igUserId, trimmedCaption, accessToken);
+  await uploadVideoToRupload(uri, clipPath, accessToken);
+  await waitForContainerReady(containerId, accessToken);
+  await publishContainer(igUserId, containerId, accessToken);
+  if (folderPath && clipBase) {
+    deleteClipAndCleanup(folderPath, clipBase);
+    console.log(`[IG] Deleted ${clipBase} files.`);
   }
-
-  console.log('Done.');
+  console.log('[IG] Published.');
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+async function main() {
+  const clip = findNextClip(account, 'instagram');
+  if (!clip) {
+    console.log(`No pending instagram clips for ${account}. Nothing to do.`);
+    process.exit(0);
+  }
+  console.log(`[IG] Account: ${account}`);
+  console.log(`[IG] Clip:    ${clip.clipFile} (${clip.remainingClips} remaining)`);
+  await uploadInstagramReel({ ...clip, account });
+}
+
+const isMain = process.argv[1]?.endsWith('instagram-api-upload.js');
+if (isMain) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

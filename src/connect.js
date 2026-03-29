@@ -1,18 +1,33 @@
 /**
  * Connect to an already-opened browser via Chrome DevTools Protocol (CDP).
  * Use this when you have a browser open (e.g. already logged in) and want to run Playwright scripts in it.
+ *
+ * Multi-account: pass { account: 'agenticmonkey' } to connect to the second Chrome instance (port 9223).
+ * Default (account 'aqualityguy' or omitted) connects to port 9222.
  */
 
 import { chromium } from 'playwright';
 
-const DEFAULT_CDP_URL = 'http://localhost:9222';
+const ACCOUNTS = {
+  aqualityguy:   { cdpEnv: 'CDP_URL_AQUALITYGUY',   defaultUrl: 'http://localhost:9222' },
+  agenticmonkey: { cdpEnv: 'CDP_URL_AGENTICMONKEY', defaultUrl: 'http://localhost:9223' },
+};
+
+const DEFAULT_ACCOUNT = 'aqualityguy';
 
 /**
- * Load CDP URL from environment or use default.
+ * Resolve CDP URL for a given account.
+ * @param {string} [account] - 'aqualityguy' (default) or 'agenticmonkey'
  * @returns {string}
  */
-export function getCdpUrl() {
-  return process.env.CDP_URL || DEFAULT_CDP_URL;
+export function getCdpUrl(account) {
+  const key = (account || DEFAULT_ACCOUNT).toLowerCase();
+  const cfg = ACCOUNTS[key];
+  if (!cfg) {
+    const valid = Object.keys(ACCOUNTS).join(', ');
+    throw new Error(`Unknown account "${account}". Use: ${valid}`);
+  }
+  return process.env[cfg.cdpEnv] || cfg.defaultUrl;
 }
 
 /**
@@ -35,11 +50,11 @@ async function getBrowserWsUrl(cdpUrl) {
 /**
  * Connect to the browser at the given CDP endpoint.
  * Returns the first already-open tab (from any context), never creates a new one.
- * @param {{ cdpUrl?: string }} [options]
+ * @param {{ cdpUrl?: string, account?: string }} [options]
  * @returns {Promise<{ browser: import('playwright').Browser, context: import('playwright').BrowserContext, defaultPage: import('playwright').Page | null }>}
  */
 export async function connectToBrowser(options = {}) {
-  const cdpUrl = options.cdpUrl || getCdpUrl();
+  const cdpUrl = options.cdpUrl || getCdpUrl(options.account);
   const wsUrl = cdpUrl.startsWith('ws') ? cdpUrl : await getBrowserWsUrl(cdpUrl);
 
   const browser = await chromium.connectOverCDP(wsUrl, {
@@ -96,7 +111,7 @@ export async function connectToBrowser(options = {}) {
  * Run a callback with the connected browser. Ensures browser is closed on error or completion
  * only if we created it (we don't close the user's browser when connecting over CDP).
  * @param {(arg: { browser: import('playwright').Browser, context: import('playwright').BrowserContext, page: import('playwright').Page | null }) => Promise<void>} fn
- * @param {{ cdpUrl?: string }} [options]
+ * @param {{ cdpUrl?: string, account?: string }} [options]
  */
 export async function withBrowser(fn, options = {}) {
   const { browser, context, defaultPage } = await connectToBrowser(options);

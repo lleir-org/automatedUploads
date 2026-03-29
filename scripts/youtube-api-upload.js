@@ -7,13 +7,15 @@
  *   node scripts/youtube-auth.js
  *
  * Run:
- *   node scripts/youtube-api-upload.js
+ *   node scripts/youtube-api-upload.js           (uses account A by default)
+ *   node scripts/youtube-api-upload.js --account=B
  *   npm run youtube-api
  *
  * Required .env variables:
  *   YOUTUBE_CLIENT_ID
  *   YOUTUBE_CLIENT_SECRET
- *   YOUTUBE_REFRESH_TOKEN
+ *   YOUTUBE_REFRESH_TOKEN_A            (or YOUTUBE_REFRESH_TOKEN_LONG / YOUTUBE_REFRESH_TOKEN as fallback)
+ *   YOUTUBE_REFRESH_TOKEN_AGENTICCMONKEY
  *
  * Optional .env variables:
  *   YOUTUBE_PRIVACY   - public | unlisted | private (default: private)
@@ -27,68 +29,52 @@
 
 import 'dotenv/config';
 import { google } from 'googleapis';
-import { readdirSync, readFileSync, existsSync, createReadStream, statSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { createReadStream, statSync, existsSync, unlinkSync } from 'fs';
+import { execSync } from 'child_process';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { findNextClip, deleteClipAndCleanup } from '../src/processed-folder.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CLIP_FOLDER = join(__dirname, '..', 'clip_folder');
-const VIDEO_EXT = ['.mp4', '.mov', '.webm', '.avi', '.mkv'];
+/**
+ * Ensure the video is vertical (9:16) for YouTube Shorts classification.
+ * If horizontal, transcode to 1080x1920. Returns { path, temp }.
+ */
+function ensureVertical(clipPath) {
+  const info = execSync(`ffprobe -v quiet -print_format json -show_streams "${clipPath}"`, { encoding: 'utf-8' });
+  const video = JSON.parse(info).streams.find((s) => s.codec_type === 'video');
+  if (!video || video.height >= video.width) return { path: clipPath, temp: null };
 
-function loadFirstClip() {
-  if (!existsSync(CLIP_FOLDER)) {
-    throw new Error(`clip_folder not found at: ${CLIP_FOLDER}`);
-  }
-
-  const files = readdirSync(CLIP_FOLDER);
-  const clips = files
-    .filter((f) => VIDEO_EXT.some((ext) => f.toLowerCase().endsWith(ext)) && f.toLowerCase().startsWith('clip'))
-    .map((filename) => {
-      const match = filename.match(/^clip(\d+)/i);
-      if (!match) return null;
-      return { filename, number: parseInt(match[1], 10) };
-    })
-    .filter(Boolean)
-    .sort((a, b) => a.number - b.number);
-
-  if (clips.length === 0) {
-    throw new Error('No clips found in clip_folder (expected clip1.mp4, clip2.mp4, ...)');
-  }
-
-  const { filename } = clips[0];
-  const base = filename.replace(/\.[^.]+$/, '');
-  const captionPath = join(CLIP_FOLDER, `${base}_caption.txt`);
-  const captionPathNoExt = join(CLIP_FOLDER, `${base}_caption`);
-
-  let rawCaption = '';
-  if (existsSync(captionPath)) {
-    rawCaption = readFileSync(captionPath, 'utf-8').trim();
-  } else if (existsSync(captionPathNoExt)) {
-    rawCaption = readFileSync(captionPathNoExt, 'utf-8').trim();
-  }
-
-  const lines = rawCaption.split('\n');
-  const title = (lines[0] || base).slice(0, 100);
-  const description = lines.slice(1).join('\n').trim().slice(0, 5000);
-
-  return {
-    path: join(CLIP_FOLDER, filename),
-    title,
-    description,
-  };
+  const tempPath = join(tmpdir(), `yt_shorts_${Date.now()}.mp4`);
+  console.log(`[YT] Transcoding ${video.width}x${video.height} → 1080x1920 (9:16) for Shorts...`);
+  execSync(
+    `ffmpeg -y -i "${clipPath}" ` +
+    `-vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1" ` +
+    `-c:v libx264 -preset fast -crf 23 -c:a aac -b:a 128k -r 30 "${tempPath}"`,
+    { stdio: 'inherit' }
+  );
+  return { path: tempPath, temp: tempPath };
 }
 
-function buildOAuthClient() {
+const account = process.argv.includes('--account')
+  ? process.argv[process.argv.indexOf('--account') + 1]
+  : 'aqualityguy';
+
+function buildOAuthClient(account) {
   const clientId = (process.env.YOUTUBE_CLIENT_ID || process.env.GOOGLE_CLIENT_ID)?.trim();
   const clientSecret = (process.env.YOUTUBE_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET)?.trim();
-  const refreshToken = process.env.YOUTUBE_REFRESH_TOKEN?.trim();
+  const refreshToken = (
+    process.env[`YOUTUBE_REFRESH_TOKEN_${account}`] ??
+    process.env.YOUTUBE_REFRESH_TOKEN_LONG ??
+    process.env.YOUTUBE_REFRESH_TOKEN
+  )?.trim();
 
   if (!clientId || !clientSecret || !refreshToken) {
     throw new Error(
-      'Missing YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, or YOUTUBE_REFRESH_TOKEN in .env\n' +
+      `Missing YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, or YOUTUBE_REFRESH_TOKEN_${account} in .env\n` +
       'Run: node scripts/youtube-auth.js  to obtain a refresh token.'
     );
   }
+  console.log(`[YT] Account: ${account}`);
 
   const oauth2Client = new google.auth.OAuth2(clientId, clientSecret, 'urn:ietf:wg:oauth:2.0:oob');
   oauth2Client.setCredentials({ refresh_token: refreshToken });
@@ -165,21 +151,58 @@ async function uploadToYouTube(oauth2Client, clip) {
   return res.data;
 }
 
-async function main() {
-  const clip = loadFirstClip();
-  const oauth2Client = buildOAuthClient();
-
-  console.log('\n=== YouTube API Upload ===\n');
-  const video = await uploadToYouTube(oauth2Client, clip);
-
-  console.log('\n=== Upload complete ===');
-  console.log(`Video ID:  ${video.id}`);
-  console.log(`Title:     ${video.snippet?.title}`);
-  console.log(`Privacy:   ${video.status?.privacyStatus}`);
-  console.log(`URL:       https://www.youtube.com/watch?v=${video.id}`);
+function buildTitle(socialTitle, caption) {
+  const rawTitle = socialTitle || caption.split('\n')[0] || 'Untitled';
+  const shorts = ' #Shorts';
+  return rawTitle.length + shorts.length <= 100
+    ? rawTitle + shorts
+    : rawTitle.slice(0, 100 - shorts.length) + shorts;
 }
 
-main().catch((err) => {
-  console.error('\nError:', err.message);
-  process.exit(1);
-});
+/**
+ * Upload a Short to YouTube. Used by orchestrators and standalone main().
+ * @param {{ clipPath: string, caption: string, socialTitle: string, account: string, folderPath?: string }} opts
+ */
+export async function uploadYouTubeShort({ clipPath, caption, socialTitle, account, folderPath, clipBase }) {
+  const accountKey = account.toUpperCase();
+  const oauth2Client = buildOAuthClient(accountKey);
+  const title = buildTitle(socialTitle, caption);
+  const description = (socialTitle ? caption : caption.split('\n').slice(1).join('\n').trim()).slice(0, 5000);
+
+  console.log('\n[YT] === YouTube API Upload ===');
+  const { path: uploadPath, temp: tempPath } = ensureVertical(clipPath);
+  let video;
+  try {
+    video = await uploadToYouTube(oauth2Client, { path: uploadPath, title, description });
+  } finally {
+    if (tempPath && existsSync(tempPath)) unlinkSync(tempPath);
+  }
+
+  if (folderPath && clipBase) {
+    deleteClipAndCleanup(folderPath, clipBase);
+    console.log(`[YT] Deleted ${clipBase} files.`);
+  }
+
+  console.log(`[YT] Video ID: ${video.id}`);
+  console.log(`[YT] URL: https://www.youtube.com/watch?v=${video.id}`);
+  return video;
+}
+
+async function main() {
+  const clip = findNextClip(account, 'youtube');
+  if (!clip) {
+    console.log(`No pending youtube clips for ${account}. Nothing to do.`);
+    process.exit(0);
+  }
+  console.log(`[YT] Account: ${account}`);
+  console.log(`[YT] Clip:    ${clip.clipFile} (${clip.remainingClips} remaining)`);
+  await uploadYouTubeShort({ ...clip, account });
+}
+
+const isMain = process.argv[1]?.endsWith('youtube-api-upload.js');
+if (isMain) {
+  main().catch((err) => {
+    console.error('\nError:', err.message);
+    process.exit(1);
+  });
+}

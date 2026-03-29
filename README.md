@@ -36,15 +36,30 @@ cp .env.example .env
 So the same process has the debug port and your tabs, use the project launcher:
 
 ```bash
-npm run chrome
+npm run chrome                # aqualityguy — port 9222 (default)
 ```
 
 This starts Chrome with `--remote-debugging-port=9222` and a dedicated profile (`/tmp/chrome-automate-9222`). The window that opens is the one the script will attach to.
 
+#### Multi-account (two Chrome instances)
+
+You can run **two separate Chrome windows**, each with its own profile and port — one for **aqualityguy** and one for **agenticmonkey**:
+
+```bash
+npm run chrome:aqualityguy    # port 9222, profile /tmp/chrome-automate-9222
+npm run chrome:agenticmonkey  # port 9223, profile /tmp/chrome-automate-9223
+```
+
+Each instance keeps its own cookies/sessions, so you stay logged in to different accounts simultaneously.
+
 **Or manually (macOS):**
 
 ```bash
+# aqualityguy
 /Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-automate-9222
+
+# agenticmonkey
+/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9223 --user-data-dir=/tmp/chrome-automate-9223
 ```
 
 **Linux:** `google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-automate-9222`  
@@ -52,16 +67,19 @@ This starts Chrome with `--remote-debugging-port=9222` and a dedicated profile (
 
 ### 2. Log in (or open the page you need)
 
-In **that** Chrome window, open your site and log in. Leave the tab you want to automate open.
+In **that** Chrome window, open your site and log in. Leave the tab you want to automate open. If using two accounts, log in to **aqualityguy** in the first window and **agenticmonkey** in the second.
 
 ### 3. Run a script
 
 ```bash
-# Run the example script (prints current URL and title)
+# Run the example script (aqualityguy, default)
 npm run example
 
-# Run any script
+# Run any script on aqualityguy (default)
 node src/run.js path/to/your-script.js
+
+# Run any script on agenticmonkey
+node src/run.js path/to/your-script.js --account agenticmonkey
 ```
 
 Or set `SCRIPT_PATH` in `.env` and run:
@@ -97,12 +115,13 @@ node src/run.js scripts/my-upload.js
 
 ## Platform scripts
 
-| Script            | Command                | Opens / Notes        |
-|-------------------|------------------------|----------------------|
-| YouTube Shorts    | `npm run youtube-shorts` | youtube.com/shorts   |
-| TikTok            | `npm run tiktok`       | tiktok.com           |
-| Instagram         | `npm run instagram`    | instagram.com (browser) |
-| Instagram API     | `npm run instagram-api` | Upload Reels via API (no browser) |
+| Script            | aqualityguy (default)      | agenticmonkey          |
+|-------------------|----------------------------|------------------------|
+| YouTube Shorts    | `npm run youtube-shorts`   | `node src/run.js scripts/youtube-shorts.js --account agenticmonkey` |
+| TikTok            | `npm run tiktok`           | `npm run tiktok:agenticmonkey`     |
+| Instagram         | `npm run instagram`        | `npm run instagram:agenticmonkey`  |
+| Instagram API     | `npm run instagram-api`    | _(no browser needed)_  |
+| Cron next TikTok  | `npm run cron-next-tiktok` | `npm run cron-next-tiktok:agenticmonkey` |
 
 Edit `scripts/youtube-shorts.js`, `scripts/tiktok.js`, or `scripts/instagram.js` to add your automation. Use `scripts/instagram-api-upload.js` for API-based Reels uploads.
 
@@ -207,10 +226,17 @@ Chrome must be running with remote debugging (e.g. start at login or keep `npm r
 0 */3 * * * cd /path/to/automateUploads && ./scripts/cron-run.sh tiktok >> cron.log 2>&1
 ```
 
+For **agenticmonkey**, add the account as a second argument:
+
+```
+0 */3 * * * cd /path/to/automateUploads && ./scripts/cron-run.sh tiktok agenticmonkey >> cron.log 2>&1
+```
+
 Or run manually:
 
 ```bash
-npm run cron-next-tiktok
+npm run cron-next-tiktok                  # aqualityguy (default)
+npm run cron-next-tiktok:agenticmonkey    # agenticmonkey
 ```
 
 Put clips in `clip_folder/` as `clip1.mp4`, `clip2.mp4`, … with optional `clip1_caption.txt`. Each run uploads the next (smallest number) and moves it to `clip_folder/done/`.
@@ -220,17 +246,18 @@ Put clips in `clip_folder/` as `clip1.mp4`, `clip2.mp4`, … with optional `clip
 ```
 automateUploads/
 ├── src/
-│   ├── connect.js   # CDP connection helpers
-│   └── run.js       # CLI: run a script in the attached browser
+│   ├── connect.js   # CDP connection helpers (multi-account)
+│   └── run.js       # CLI: run a script in the attached browser (--account)
 ├── scripts/
 │   ├── example.js
 │   ├── your-script.js
+│   ├── start-chrome.sh    # Launch Chrome with remote debugging
 │   ├── youtube-shorts.js
 │   ├── tiktok.js
 │   ├── instagram.js
 │   ├── cron-test.js       # Cron test (text only, no videos)
 │   ├── run-next-tiktok.js # Next clip → TikTok → move to done/
-│   └── cron-run.sh        # Cron wrapper: test | tiktok
+│   └── cron-run.sh        # Cron wrapper: test | tiktok [account]
 ├── .env.example
 ├── package.json
 └── README.md
@@ -240,7 +267,8 @@ automateUploads/
 
 | Variable    | Description                          | Default              |
 |------------|--------------------------------------|----------------------|
-| `CDP_URL`  | Chrome DevTools Protocol endpoint    | `http://localhost:9222` |
+| `CDP_URL_AQUALITYGUY`  | CDP endpoint for aqualityguy | `http://localhost:9222` |
+| `CDP_URL_AGENTICMONKEY` | CDP endpoint for agenticmonkey | `http://localhost:9223` |
 | `SCRIPT_PATH` | Script to run when using `npm run run` | (none)             |
 
 ## Instagram API — upload Reels from clip_folder (no browser)

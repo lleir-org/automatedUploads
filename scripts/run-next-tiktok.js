@@ -10,6 +10,10 @@ import { readdirSync, readFileSync, existsSync, mkdirSync, renameSync } from 'fs
 import { join, resolve } from 'path';
 import { connectToBrowser } from '../src/connect.js';
 
+const account = process.argv.includes('--account')
+  ? process.argv[process.argv.indexOf('--account') + 1]
+  : null;
+
 const CLIP_FOLDER = resolve(process.cwd(), 'clip_folder');
 const DONE_FOLDER = join(CLIP_FOLDER, 'done');
 const VIDEO_EXT = ['.mp4', '.mov', '.webm', '.avi', '.mkv'];
@@ -107,7 +111,7 @@ async function main() {
 
   let browser;
   try {
-    const { browser: b, defaultPage: page } = await connectToBrowser({});
+    const { browser: b, defaultPage: page } = await connectToBrowser({ account });
     browser = b;
     if (!page) {
       console.error('No open tab. Start Chrome with: npm run chrome');
